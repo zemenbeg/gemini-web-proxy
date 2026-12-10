@@ -157,9 +157,16 @@ async def get_or_create_session_page(session_id: str, start_new_chat: bool = Fal
         
         # Always start fresh for new session
         try:
+            await dismiss_overlays(page)
             new_chat_btn = await page.query_selector('side-nav-action-button[data-test-id="new-chat-button"]')
             if new_chat_btn:
-                await new_chat_btn.click()
+                try:
+                    await new_chat_btn.click(timeout=3000)
+                except Exception:
+                    await page.evaluate('''() => {
+                        const btn = document.querySelector('side-nav-action-button[data-test-id="new-chat-button"]');
+                        if (btn) btn.click();
+                    }''')
                 await asyncio.sleep(1)
         except:
             pass
@@ -183,9 +190,16 @@ async def get_or_create_session_page(session_id: str, start_new_chat: bool = Fal
             print(f"  → Starting new chat in session {session_id}")
             try:
                 page = session_pages[session_id]
+                await dismiss_overlays(page)
                 new_chat_btn = await page.query_selector('side-nav-action-button[data-test-id="new-chat-button"]')
                 if new_chat_btn:
-                    await new_chat_btn.click()
+                    try:
+                        await new_chat_btn.click(timeout=3000)
+                    except Exception:
+                        await page.evaluate('''() => {
+                            const btn = document.querySelector('side-nav-action-button[data-test-id="new-chat-button"]');
+                            if (btn) btn.click();
+                        }''')
                     await asyncio.sleep(1)
                     await page.wait_for_selector('rich-textarea', timeout=10000)
             except:
@@ -383,21 +397,43 @@ def format_conversation(messages: List[Message], tools: Optional[List[Tool]] = N
     return "\n\n".join(formatted)
 
 
+async def dismiss_overlays(page: Page) -> None:
+    """Dismiss Angular Material overlays that intercept pointer events."""
+    try:
+        for _ in range(2):
+            if await page.query_selector('.cdk-overlay-backdrop-showing'):
+                await page.keyboard.press('Escape')
+                await asyncio.sleep(0.3)
+        # Last resort: stop backdrops from swallowing clicks
+        await page.evaluate('''() => {
+            document.querySelectorAll('.cdk-overlay-backdrop, .cdk-overlay-pane').forEach(el => {
+                el.style.pointerEvents = 'none';
+            });
+        }''')
+    except Exception:
+        pass
+
+
 async def send_to_gemini(page: Page, text: str, timeout: Optional[int] = None) -> str:
     if timeout is None:
         timeout = 300  # 5 minute default
     
     await page.wait_for_selector('rich-textarea', timeout=10000)
+    await dismiss_overlays(page)
     input_div = await page.wait_for_selector('rich-textarea .ql-editor', timeout=10000)
     
     # Count existing responses BEFORE sending
     existing_responses = await page.query_selector_all('div[id^="model-response-message-content"]')
     response_count_before = len(existing_responses)
     
-    await input_div.click()
-    await asyncio.sleep(0.1)
-    await page.keyboard.press('Meta+A')
-    await page.keyboard.press('Backspace')
+    await page.evaluate('''() => {
+        const editor = document.querySelector('rich-textarea .ql-editor');
+        if (editor) {
+            editor.focus();
+            editor.textContent = '';
+            editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+        }
+    }''')
     await asyncio.sleep(0.1)
     
     await page.evaluate('''(text) => {
@@ -411,7 +447,13 @@ async def send_to_gemini(page: Page, text: str, timeout: Optional[int] = None) -
     
     try:
         send_button = await page.wait_for_selector('button[aria-label="Send message"]', timeout=3000)
-        await send_button.click()
+        try:
+            await send_button.click(timeout=3000)
+        except Exception:
+            await page.evaluate('''() => {
+                const btn = document.querySelector('button[aria-label="Send message"]');
+                if (btn) btn.click();
+            }''')
     except:
         await page.keyboard.press('Enter')
     
